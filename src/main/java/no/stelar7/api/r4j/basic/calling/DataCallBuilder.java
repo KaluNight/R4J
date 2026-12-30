@@ -8,14 +8,14 @@ import no.stelar7.api.r4j.basic.constants.types.RealmSpesificEnum;
 import no.stelar7.api.r4j.basic.exceptions.*;
 import no.stelar7.api.r4j.basic.ratelimiting.*;
 import no.stelar7.api.r4j.basic.utils.*;
+import no.stelar7.api.r4j.impl.lol.lcu.SimpleSSLContext;
 import org.slf4j.*;
 
-import javax.net.ssl.*;
+import javax.net.ssl.HttpsURLConnection;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.security.*;
-import java.security.cert.X509Certificate;
+import java.security.NoSuchAlgorithmException;
 import java.time.*;
 import java.util.*;
 import java.util.Map.Entry;
@@ -52,41 +52,6 @@ public class DataCallBuilder
     private static final Map<Pair<ApiKeyType, Enum>, Lock> lockContainer = new HashMap<>();
     
     private static final Lock globalLock = new ReentrantLock();
-    
-    private static final TrustManager[] trustAllCerts = new TrustManager[]{new X509TrustManager()
-    {
-        public java.security.cert.X509Certificate[] getAcceptedIssuers()
-        {
-            return null;
-        }
-        
-        public void checkClientTrusted(X509Certificate[] certs, String authType)
-        {
-        }
-        
-        public void checkServerTrusted(X509Certificate[] certs, String authType)
-        {
-        }
-    }
-    };
-    
-    // Create all-trusting host name verifier
-    private static final HostnameVerifier allHostsValid = (hostname, session) -> true;
-    
-    static
-    {
-        try
-        {
-            // Install the all-trusting trust manager
-            SSLContext sc = SSLContext.getInstance("SSL");
-            sc.init(null, trustAllCerts, new java.security.SecureRandom());
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-        } catch (KeyManagementException | NoSuchAlgorithmException e)
-        {
-            e.printStackTrace();
-        }
-    }
-    
     
     private static void updateRatelimiter(Enum server, Enum endpoint, ApiKeyType keyTypeUsed)
     {
@@ -561,6 +526,13 @@ public class DataCallBuilder
         {
             final HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
             
+            // The local game client uses a certificate signed by Riot's own root, which Java does not know
+            if (con instanceof HttpsURLConnection && "127.0.0.1".equals(con.getURL().getHost()))
+            {
+                ((HttpsURLConnection) con).setSSLSocketFactory(SimpleSSLContext.getInstance("TLS").getSocketFactory());
+                con.setInstanceFollowRedirects(false); // A redirect would take this socket factory to another host
+            }
+            
             con.setUseCaches(false);
             con.setDefaultUseCaches(false);
             con.setRequestProperty("User-Agent", "R4J");
@@ -728,7 +700,7 @@ public class DataCallBuilder
             con.disconnect();
             
             return new DataCallResponse(con.getResponseCode(), data.toString());
-        } catch (final IOException e)
+        } catch (final IOException | NoSuchAlgorithmException e)
         {
             throw new APIResponseException(APIHTTPErrorReason.ERROR_599, APIHTTPErrorReason.ERROR_599.getReason());
         }
